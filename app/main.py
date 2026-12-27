@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import os
 import secrets
 import time
 import uuid
@@ -118,11 +119,37 @@ class DirectMCPDispatchMiddleware:
         await self.asgi_app(scope, receive, send)
 
 
-# Add DirectMCPDispatchMiddleware inside CORS so preflight & headers work on /mcp
+# Add DirectMCPDispatchMiddleware inside CORS so preflight & headers work on /mcp.
+# Render frontend origins are added explicitly because settings.allowed_origins may
+# not include the deployed Static Site URL by default.
 app.add_middleware(DirectMCPDispatchMiddleware, mcp_app=mcp_asgi_app)
+
+
+def _normalise_origins(value) -> list[str]:
+    """Convert configured CORS origins (string, list, tuple, or None) to clean origins."""
+    if not value:
+        return []
+
+    values = value.split(",") if isinstance(value, str) else value
+    return [
+        str(origin).strip().rstrip("/")
+        for origin in values
+        if origin and str(origin).strip()
+    ]
+
+
+# Keep the allowlist explicit. You can override/add domains in Render using
+# FRONTEND_URL or FRONTEND_ORIGINS (comma-separated); do not use wildcard origins
+# together with allow_credentials=True.
+_allowed_origins = _normalise_origins(settings.allowed_origins)
+_allowed_origins.extend(_normalise_origins(os.getenv("FRONTEND_URL")))
+_allowed_origins.extend(_normalise_origins(os.getenv("FRONTEND_ORIGINS")))
+_allowed_origins.append("https://twiggy-1-0j4d.onrender.com")
+_allowed_origins = list(dict.fromkeys(_allowed_origins))
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.allowed_origins,
+    allow_origins=_allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
